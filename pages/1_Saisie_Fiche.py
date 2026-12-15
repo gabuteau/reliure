@@ -4,10 +4,10 @@ from datetime import datetime
 import pandas as pd
 import re
 import json
- 
+
 def obtenir_client_supabase():
     return create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
- 
+
 def determiner_categorie_format(l, h):
     if l <= 115 and h <= 185: return "115 x 185 (In 12)"
     elif l <= 130 and h <= 200: return "130 x 200 (In 8° écu)"
@@ -21,7 +21,7 @@ def determiner_categorie_format(l, h):
     elif l <= 440 and h <= 600: return "440 x 600 (Grand folio)"
     elif l <= 700: return "Plano A"
     else: return "Plano B"
- 
+
 def lister_tous_les_clients():
     supabase = obtenir_client_supabase()
     try:
@@ -29,12 +29,12 @@ def lister_tous_les_clients():
         return [row["nom"] for row in reponse.data]
     except Exception:
         return []
- 
+
 def lister_les_trains_du_client(client):
     supabase = obtenir_client_supabase()
     reponse = supabase.table("fiches_livres").select("numero_train").eq("nom_client", client.strip()).execute()
     return sorted(list(set([row["numero_train"] for row in reponse.data])), reverse=True)
- 
+
 def generer_automatiquement_numero_train(client):
     annee_courante = datetime.now().year
     prefixe = f"T{annee_courante}"
@@ -51,7 +51,7 @@ def generer_automatiquement_numero_train(client):
     else:
         prochain_ordre = 1
     return f"{prefixe}{prochain_ordre:03d}"
- 
+
 def determiner_prochain_numero_livre(client, train):
     supabase = obtenir_client_supabase()
     reponse = supabase.table("fiches_livres").select("numero_livre").eq("nom_client", client.strip()).eq("numero_train", train.strip()).execute()
@@ -59,12 +59,12 @@ def determiner_prochain_numero_livre(client, train):
         return 1
     nums = [int(row["numero_livre"]) for row in reponse.data if row["numero_livre"] is not None]
     return (max(nums) + 1) if nums else 1
- 
+
 def recuperer_livre_specifique(client, train, num_livre):
     supabase = obtenir_client_supabase()
     reponse = supabase.table("fiches_livres").select("*").eq("nom_client", client.strip()).eq("numero_train", train.strip()).eq("numero_livre", num_livre).execute()
     return reponse.data[0] if reponse.data else None
- 
+
 def supprimer_livre_specifique(client, train, num_livre):
     supabase = obtenir_client_supabase()
     try:
@@ -77,13 +77,9 @@ def supprimer_livre_specifique(client, train, num_livre):
     except Exception as e:
         st.error(f"Erreur lors de la suppression : {e}")
         return False
- 
+
 def supprimer_train_complet(client, train):
-    """Supprime toutes les fiches d'un train et leurs titrages associés.
-    Si ce train était le dernier de la séquence pour ce client, son numéro
-    redevient automatiquement disponible : generer_automatiquement_numero_train
-    recalcule toujours le prochain numéro à partir des données réellement
-    présentes sur Supabase, donc aucune action supplémentaire n'est requise."""
+    """Supprime toutes les fiches d'un train et leurs titrages associés."""
     supabase = obtenir_client_supabase()
     try:
         try:
@@ -95,23 +91,24 @@ def supprimer_train_complet(client, train):
     except Exception as e:
         st.error(f"Erreur lors de la suppression du train : {e}")
         return False
- 
+
 def recuperer_livres_du_train(client, train):
     supabase = obtenir_client_supabase()
-    reponse = supabase.table("fiches_livres").select("numero_livre, nature_doc, text_doc, largeur, hauteur, type_reliure, couleur, cocher_piece_titre, couleur_pieces_toile").eq("nom_client", client.strip()).eq("numero_train", train.strip()).order("numero_livre").execute()
+    reponse = supabase.table("fiches_livres").select("numero_livre, nature_doc, text_doc, largeur, hauteur, type_reliure, couleur, reference, cocher_piece_titre, couleur_pieces_toile").eq("nom_client", client.strip()).eq("numero_train", train.strip()).order("numero_livre").execute()
     
     donnees_formatees = []
     for r in reponse.data:
         pt_active = f"Oui ({r['couleur_pieces_toile']})" if r['cocher_piece_titre'] else "Non"
+        toile_aff = f"{r['couleur']} ({r['reference']})" if r.get('reference') else r['couleur']
         donnees_formatees.append([
-            r['numero_livre'], r['nature_doc'], r['text_doc'], r['largeur'], r['hauteur'], r['type_reliure'], r['couleur'], pt_active
+            r['numero_livre'], r['nature_doc'], r['text_doc'], r['largeur'], r['hauteur'], r['type_reliure'], toile_aff, pt_active
         ])
     return donnees_formatees
- 
+
 def enregistrer_ou_mettre_a_jour_livre(donnees):
     supabase = obtenir_client_supabase()
     supabase.table("fiches_livres").upsert(donnees).execute()
- 
+
 def charger_types_toile_supabase():
     supabase = obtenir_client_supabase()
     try:
@@ -120,7 +117,7 @@ def charger_types_toile_supabase():
         return types if types else ["Buckram", "Fantasia", "Métisse"]
     except Exception:
         return ["Buckram", "Fantasia", "Métisse"]
- 
+
 def charger_couleurs_par_toile_supabase(type_toile_selectionne):
     supabase = obtenir_client_supabase()
     try:
@@ -133,9 +130,9 @@ def charger_couleurs_par_toile_supabase(type_toile_selectionne):
         return couleurs if couleurs else liste_couleurs_generique
     except Exception:
         return liste_couleurs_generique
- 
- 
-# --- PARSEUR ET DÉCODEUR SYSTEM 3 (.S3T) CORRIGÉ ---
+
+
+# --- PARSEUR ET DÉCODEUR SYSTEM 3 (.S3T) ---
 def decoder_texte_system3(texte):
     """Convertit les codes d'échappement System3 en texte français lisible."""
     if not texte:
@@ -154,13 +151,13 @@ def decoder_texte_system3(texte):
         t = t.replace(code, char)
     t = re.sub(r"\\S\d{3}", "", t)
     return t.strip()
- 
+
 def parser_fichier_system3(contenu_texte):
-    """Parse un fichier .S3T et extrait fidèlement la position Y et le texte de chaque ligne."""
+    """Parse un fichier .S3T et extrait fidèlement la position Y, le texte et la référence toile."""
     lignes = [l.rstrip("\r\n") for l in contenu_texte.split("\n") if l.strip()]
     if not lignes:
         return []
- 
+
     blocs_bruts = []
     bloc_courant = []
     for l in lignes[1:]:
@@ -170,7 +167,7 @@ def parser_fichier_system3(contenu_texte):
                 bloc_courant = []
         elif not l.startswith("..."):
             bloc_courant.append(l)
- 
+
     livres_importes = []
     for bloc in blocs_bruts:
         if not bloc:
@@ -182,37 +179,36 @@ def parser_fichier_system3(contenu_texte):
             num_seq = int(ligne_entete[8:12].strip())
         except Exception:
             num_seq = len(livres_importes) + 1
- 
+
         code_client = ligne_entete[12:22].strip()
         epaisseur_str = ligne_entete[22:27].replace("B", "").strip()
         hauteur_str = ligne_entete[37:43].strip()
         consigne_atelier = ligne_entete[48:].strip() if len(ligne_entete) > 48 else ""
- 
+
         try:
             epaisseur = float(epaisseur_str)
         except Exception:
             epaisseur = 20.0
- 
+
         try:
             hauteur = float(hauteur_str)
         except Exception:
             hauteur = 220.0
- 
+
         is_long = any(l.startswith("UCC") or l.startswith("ULL") for l in bloc) or (epaisseur <= 20.0)
- 
-        # Détection pièces de titre
-        cocher_pt = "P." in consigne_atelier.upper() or "PIECE" in consigne_atelier.upper()
-        couleur_pt = "Rouge"
-        if "NOIR" in consigne_atelier.upper(): couleur_pt = "Noir"
-        elif "ROUGE" in consigne_atelier.upper(): couleur_pt = "Rouge"
-        elif "BLEU" in consigne_atelier.upper() or "BF" in consigne_atelier.upper() or "BX" in consigne_atelier.upper(): couleur_pt = "Bleu"
-        elif "VERT" in consigne_atelier.upper() or "VF" in consigne_atelier.upper(): couleur_pt = "Vert"
-        elif "MARRON" in consigne_atelier.upper() or "MF" in consigne_atelier.upper(): couleur_pt = "Marron"
- 
+
+        # Détection pièces de titre et extraction dans le champ reference
+        consigne_upper = consigne_atelier.upper()
+        cocher_pt = "P." in consigne_upper or "PIECE" in consigne_upper
+        
+        ref_detectee = ""
+        match_ref = re.search(r"\b(\d{2,3}|BF|BX|VF|MF|NOIR|ROUGE|BLEU|VERT|MARRON)\b", consigne_upper)
+        if match_ref:
+            ref_detectee = match_ref.group(1)
+
         # 2. Extraction exacte du texte et de la hauteur Y
         lignes_titrage = []
         for l in bloc[1:]:
-            # Cas A : Titrage en long UCC / ULL
             if l.startswith("UCC") or l.startswith("ULL"):
                 texte_brut = re.sub(r"^(UCC|ULL)\d+\s+\d+[A-Z0-9]+\s+\d+", "", l).strip()
                 if texte_brut and texte_brut != ".":
@@ -220,30 +216,24 @@ def parser_fichier_system3(contenu_texte):
                         "Hauteur du titre (mm)": int(hauteur * 0.70),
                         "Titrage": decoder_texte_system3(texte_brut)
                     })
- 
-            # Cas B : Titrage standard HCC — découpage positionnel strict
-            # Colonne 11 (index 10) = drapeau, colonnes 12-14 (indices 11:14) = position Y, colonne 15+ (index 14+) = texte.
-            # (L'ancienne branche "elif ^\s*[1-9]\s+" a été retirée : elle interceptait à tort
-            # les lignes normales dont le drapeau était un chiffre non nul, par ex. "3", en
-            # écrasant la vraie position Y par une hauteur fixe et en polluant le texte.)
             else:
                 if len(l) >= 14:
                     code_pos = l[11:14].strip()
                     texte_brut = l[14:].strip()
- 
+
                     try:
                         val_y = int(code_pos)
                     except Exception:
                         val_y = int(hauteur * 0.20)
- 
+
                     if texte_brut and texte_brut != ".":
                         lignes_titrage.append({
                             "Hauteur du titre (mm)": val_y,
                             "Titrage": decoder_texte_system3(texte_brut)
                         })
- 
+
         df_l = pd.DataFrame(lignes_titrage) if lignes_titrage else pd.DataFrame([{"Hauteur du titre (mm)": int(hauteur * 0.20), "Titrage": "TITRE"}])
- 
+
         livres_importes.append({
             "sequence": num_seq,
             "client_code": code_client,
@@ -253,21 +243,21 @@ def parser_fichier_system3(contenu_texte):
             "epaisseur": int(epaisseur),
             "sens_titrage": "Long" if is_long else "Classique",
             "cocher_piece_titre": cocher_pt,
-            "couleur_pieces_toile": couleur_pt,
-            "nombre_pieces_titre": 2 if "2 P" in consigne_atelier.upper() else 1,
+            "reference": ref_detectee,
+            "nombre_pieces_titre": 2 if "2 P" in consigne_upper else 1,
             "df_lignes": df_l
         })
- 
+
     return livres_importes
- 
- 
+
+
 # --- CONFIGURATION STREAMLIT ---
 st.set_page_config(page_title="Saisie & Suivi des Livres", layout="wide")
 st.title("📚 Saisie de Fiche — Devis + Traitements")
- 
+
 liste_clients_existants = lister_tous_les_clients()
 liste_couleurs_generique = ["Noir", "Rouge", "Bleu", "Vert", "Jaune", "Orange", "Violet", "Marron"]
- 
+
 OPTIONS_SUPPLEMENTS = [
     "Plats conservés", "Onglets", "Doublage japon", "Charnières toile", 
     "Conservation de gardes", "Couture sur nerfs", "Couvrure sur nerf", 
@@ -277,7 +267,7 @@ OPTIONS_SUPPLEMENTS = [
     "Désinfection", "Charnière cuir", "Enlever agrafes", 
     "Couture manuelle sur rubans"
 ]
- 
+
 PRIX_SUPPLEMENTS = {
     "Plats conservés": 15.00, "Onglets": 8.50, "Doublage japon": 22.00, "Charnières toile": 14.00,
     "Conservation de gardes": 12.00, "Couture sur nerfs": 35.00, "Couvrure sur nerf": 40.00,
@@ -287,7 +277,7 @@ PRIX_SUPPLEMENTS = {
     "Désinfection": 50.00, "Charnière cuir": 28.00, "Enlever agrafes": 9.00,
     "Couture manuelle sur rubans": 32.00
 }
- 
+
 if not liste_clients_existants:
     st.warning("⚠️ Créez d'abord un client dans le module 'Fiches Clients'.")
 else:
@@ -303,7 +293,7 @@ else:
         else:
             liste_trains_existants = lister_les_trains_du_client(nom_client_valide)
             prochain_train_auto = generer_automatiquement_numero_train(nom_client_valide)
- 
+
             # --- ZONE D'IMPORTATION DIRECTEMENT APRÈS LE CLIENT ---
             with st.expander("📥 Importer un fichier System3 (.S3T) pour ce client", expanded=False):
                 st.caption(f"Charge un lot complet de livres et préremplit leurs titrages pour **{nom_client_valide}**.")
@@ -354,9 +344,10 @@ else:
                                     "police": "Elzévir",
                                     "police_style": "Simple",
                                     "type_toile": "Buckram",
-                                    "couleur": "Noir",
+                                    "couleur": "",
+                                    "reference": l_imp["reference"],
                                     "cocher_piece_titre": l_imp["cocher_piece_titre"],
-                                    "couleur_pieces_toile": l_imp["couleur_pieces_toile"],
+                                    "couleur_pieces_toile": "N/A",
                                     "marquage_pieces": "OR",
                                     "nombre_pieces_titre": l_imp["nombre_pieces_titre"],
                                     "supplement_1": "",
@@ -383,7 +374,7 @@ else:
                             st.success(f"🎉 Importation terminée ! {len(livres_importes)} fiches créées dans le train {num_train_final}.")
                             st.session_state["train_selectionne_apres_import"] = num_train_final
                             st.rerun()
- 
+
             st.write("---")
             # Étape 2 : Sélection du train
             options_train = ["-- Choisir un train --", "[+] Créer un nouveau train automatiquement"] + liste_trains_existants
@@ -392,7 +383,7 @@ else:
             if "train_selectionne_apres_import" in st.session_state and st.session_state["train_selectionne_apres_import"] in options_train:
                 index_defaut_train = options_train.index(st.session_state["train_selectionne_apres_import"])
                 del st.session_state["train_selectionne_apres_import"]
- 
+
             train_selectionne = st.selectbox("2. Sélectionner le n° de train", options=options_train, index=index_defaut_train)
             
             if train_selectionne == "-- Choisir un train --":
@@ -404,7 +395,7 @@ else:
                     numero_train = prochain_train_auto
                 else:
                     numero_train = train_selectionne
- 
+
     if train_charge_valide:
         with col_saisie:
             st.write("---")
@@ -422,24 +413,24 @@ else:
             else:
                 num_livre_en_cours = determiner_prochain_numero_livre(nom_client_valide, numero_train)
                 st.info(f"✨ Mode Création : Nouveau Livre N° {num_livre_en_cours}")
- 
+
             st.write("---")
             nature_doc = st.radio("Nature :", ["Monographie (Mono)", "Périodique (Pério)"], horizontal=True, index=0 if donnees_edition and donnees_edition["nature_doc"] == "Monographie (Mono)" else (1 if donnees_edition and donnees_edition["nature_doc"] == "Périodique (Pério)" else 0))
             text_doc = st.radio("État :", ["Neuf", "Usagé"], horizontal=True, index=0 if donnees_edition and donnees_edition["text_doc"] == "Neuf" else (1 if donnees_edition and donnees_edition["text_doc"] == "Usagé" else 0))
- 
+
             cocher_autre = st.checkbox("Autre (Matières spécifiques)", value=True if donnees_edition and donnees_edition["option_autre"] != "N/A" else False)
             option_autre = "N/A"
             if cocher_autre:
                 idx_opt = ["Cuir", "1/2 cuir", "1/2 toile"].index(donnees_edition["option_autre"]) if donnees_edition and donnees_edition["option_autre"] in ["Cuir", "1/2 cuir", "1/2 toile"] else 0
                 option_autre = st.radio("Finition :", ["Cuir", "1/2 cuir", "1/2 toile"], horizontal=True, index=idx_opt)
- 
+
             st.markdown("**Reprographie :**")
             col_scanne, col_report, _ = st.columns([1, 1, 3])
             with col_scanne: 
                 repro_scanne = st.checkbox("Scannée", value=bool(donnees_edition["repro_scanne"]) if donnees_edition else False)
             with col_report: 
                 repro_report = st.checkbox("Report", value=bool(donnees_edition["repro_report"]) if donnees_edition else False)
- 
+
             st.write("---")
             st.subheader("3. Désignation format")
             col_dim1, col_dim2, col_dim3, col_dim4 = st.columns(4)
@@ -447,10 +438,10 @@ else:
             with col_dim2: hauteur = st.number_input("Hauteur (mm)", min_value=0, value=int(donnees_edition["hauteur"]) if donnees_edition else 220, step=1)
             with col_dim3: epaisseur = st.number_input("Épaisseur (mm)", min_value=0, value=int(donnees_edition["epaisseur"]) if donnees_edition else 20, step=1)
             with col_dim4: ne_pas_rogner = st.checkbox("Ne pas rogner", value=bool(donnees_edition["ne_pas_rogner"]) if donnees_edition else False)
- 
+
             format_detecte = determiner_categorie_format(largeur, hauteur)
             st.success(f"📐 **Format détecté** : {format_detecte}")
- 
+
             st.subheader("4. Traitements & Reliure")
             c_trt1, c_trt2, c_trt3 = st.columns(3)
             list_trt = ["T1", "T2", "T3", "T4", "T5", "T6"]
@@ -459,14 +450,14 @@ else:
             with c_trt2: type_reliure = st.selectbox("Type de reliure", list_rel, index=list_rel.index(donnees_edition["type_reliure"]) if donnees_edition and donnees_edition["type_reliure"] in list_rel else 0)
             list_cou = ["Cahiers machine", "Surjeté", "Cahier manuel"]
             with c_trt3: type_couture = st.selectbox("Type de couture", list_cou, index=list_cou.index(donnees_edition["type_couture"]) if donnees_edition and donnees_edition["type_couture"] in list_cou else 0)
- 
+
             agraphes = False
             nombre_cahiers = 0
             if type_couture == "Cahier manuel":
                 c_cah1, c_cah2 = st.columns(2)
                 with c_cah1: agraphes = st.checkbox("Présence d'agraphes", value=bool(donnees_edition["agraphes"]) if donnees_edition else False)
                 with c_cah2: nombre_cahiers = st.number_input("Nombre de cahiers", min_value=0, value=int(donnees_edition["nombre_cahiers"]) if donnees_edition else 0, step=1)
- 
+
             st.write("---")
             st.subheader("5. Spécifications du titrage")
             sans_titrage = st.checkbox("**Pas de titrage**", value=bool(donnees_edition["sans_titrage"]) if donnees_edition else False)
@@ -485,7 +476,7 @@ else:
                             idx_sens_defaut = 0
                         elif donnees_edition["titrage_sens"] in ["Classique", "Travers"]:
                             idx_sens_defaut = 1
- 
+
                     titrage_sens = st.radio("Sens", ["Long", "Classique"], horizontal=True, index=idx_sens_defaut)
                 with c_tit2: lignes_sup = st.number_input("Lignes sup", min_value=0, value=int(donnees_edition["lignes_sup"]) if donnees_edition else 0, step=1)
                 list_marq = ["OR", "ARGENT", "BLANC", "NOIR", "AUTRE"]
@@ -495,10 +486,10 @@ else:
                 with c_tit5:
                     idx_style = 0 if (not donnees_edition or donnees_edition.get("police_style") != "Double") else 1
                     police_style = st.selectbox("Empreinte", ["Simple", "Double"], index=idx_style, help="Simple = trait fin standard | Double = composteur / frappe double trait")
- 
+
             st.write("---")
             st.subheader("6. Habillage")
-            c_toi1, c_toi2 = st.columns(2)
+            c_toi1, c_toi2, c_toi3 = st.columns(3)
             
             list_toile = charger_types_toile_supabase()
             
@@ -521,7 +512,13 @@ else:
                 else:
                     st.warning("⚠️ Aucune couleur configurée pour cette toile.")
                     couleur = "N/A"
- 
+
+            with c_toi3:
+                reference_toile = st.text_input(
+                    "Référence toile",
+                    value=donnees_edition.get("reference", "") if donnees_edition and donnees_edition.get("reference") else ""
+                )
+
             st.write("---")
             st.subheader("7. Pièce de titre & Suppléments")
             
@@ -558,22 +555,22 @@ else:
                     )
             else: 
                 nombre_pieces_titre = valeur_nb_pieces_defaut
- 
+
             st.write("---")
             st.subheader("8. Suppléments optionnels (Max 4)")
- 
+
             def afficher_prix_indicatif(nom_supplement):
                 if nom_supplement and nom_supplement != "-- Aucun --":
                     prix = PRIX_SUPPLEMENTS.get(nom_supplement, 0.00)
                     st.caption(f"💰 *Prix indicatif : {prix:.2f} €*")
                 else:
                     st.caption(" ")
- 
+
             sup1_def = donnees_edition["supplement_1"] if (donnees_edition and donnees_edition["supplement_1"] in OPTIONS_SUPPLEMENTS) else "-- Aucun --"
             sup2_def = donnees_edition["supplement_2"] if (donnees_edition and donnees_edition["supplement_2"] in OPTIONS_SUPPLEMENTS) else "-- Aucun --"
             sup3_def = donnees_edition["supplement_3"] if (donnees_edition and donnees_edition["supplement_3"] in OPTIONS_SUPPLEMENTS) else "-- Aucun --"
             sup4_def = donnees_edition["supplement_4"] if (donnees_edition and donnees_edition["supplement_4"] in OPTIONS_SUPPLEMENTS) else "-- Aucun --"
- 
+
             liste_choix_sups = ["-- Aucun --"] + OPTIONS_SUPPLEMENTS
             c_sup1, c_sup2 = st.columns(2)
             with c_sup1: 
@@ -586,6 +583,106 @@ else:
                 afficher_prix_indicatif(supplement_3)
                 supplement_4 = st.selectbox("Supplément 4", options=liste_choix_sups, index=liste_choix_sups.index(sup4_def))
                 afficher_prix_indicatif(supplement_4)
- 
+
             total_sups = sum([PRIX_SUPPLEMENTS.get(s, 0.0) for s in [supplement_1, supplement_2, supplement_3, supplement_4]])
             if total_sups > 0:
+                st.info(f"📊 **Sous-total suppléments pour ce livre :** {total_sups:.2f} €")
+
+            st.write("---")
+            if st.button("💾 Valider l'enregistrement", type="primary", use_container_width=True):
+                donnees_fiche = {
+                    "nom_client": nom_client_valide.strip(), 
+                    "numero_train": numero_train.strip(), 
+                    "numero_livre": num_livre_en_cours,
+                    "nature_doc": nature_doc, 
+                    "text_doc": text_doc, 
+                    "option_autre": option_autre, 
+                    "repro_scanne": repro_scanne, 
+                    "repro_report": repro_report,
+                    "hauteur": hauteur, 
+                    "largeur": largeur, 
+                    "epaisseur": epaisseur, 
+                    "ne_pas_rogner": ne_pas_rogner, 
+                    "traitement": traitement, 
+                    "type_reliure": type_reliure, 
+                    "type_couture": type_couture,
+                    "agraphes": agraphes, 
+                    "nombre_cahiers": nombre_cahiers, 
+                    "sans_titrage": sans_titrage, 
+                    "titrage_sens": titrage_sens, 
+                    "lignes_sup": lignes_sup, 
+                    "titrage_couleur": titrage_couleur, 
+                    "police": police, 
+                    "police_style": police_style,
+                    "type_toile": type_toile, 
+                    "couleur": couleur,
+                    "reference": reference_toile.strip().upper(),
+                    "cocher_piece_titre": cocher_piece_titre, 
+                    "couleur_pieces_toile": couleur_pieces_toile, 
+                    "marquage_pieces": marquage_pieces, 
+                    "nombre_pieces_titre": nombre_pieces_titre,
+                    "supplement_1": "" if supplement_1 == "-- Aucun --" else supplement_1, 
+                    "supplement_2": "" if supplement_2 == "-- Aucun --" else supplement_2, 
+                    "supplement_3": "" if supplement_3 == "-- Aucun --" else supplement_3, 
+                    "supplement_4": "" if supplement_4 == "-- Aucun --" else supplement_4
+                }
+                enregistrer_ou_mettre_a_jour_livre(donnees_fiche)
+                st.success("Données enregistrées avec succès sur Supabase !")
+                if "livre_selectionne" in st.session_state: 
+                    del st.session_state.livre_selectionne
+                st.rerun()
+
+        with col_visualisation:
+            st.header("📊 Suivi en direct du Train")
+            st.subheader(f"Train : {numero_train}")
+            livres_train = recuperer_livres_du_train(nom_client_valide, numero_train)
+            
+            if livres_train:
+                df_train = pd.DataFrame(livres_train, columns=["N° Livre", "Nature", "État", "Largeur", "Hauteur", "Reliure", "Couleur / Réf. Toile", "Pièce Titre active"])
+                
+                reponse_tableau = st.dataframe(
+                    df_train, 
+                    use_container_width=True, 
+                    hide_index=True, 
+                    selection_mode="single-row", 
+                    on_select="rerun"
+                )
+                
+                selection = reponse_tableau.get("selection", {})
+                lignes_cochees = selection.get("rows", [])
+                
+                if lignes_cochees:
+                    index_ligne = lignes_cochees[0]
+                    num_selectionne = int(df_train.iloc[index_ligne]["N° Livre"])
+                    
+                    st.write("---")
+                    st.subheader(f"⚙️ Actions sur le Livre N° {num_selectionne}")
+                    
+                    c_act1, c_act2 = st.columns(2)
+                    
+                    with c_act1:
+                        if st.button(f"✏️ Modifier le N° {num_selectionne}", use_container_width=True, type="primary"):
+                            st.session_state.livre_selectionne = num_selectionne
+                            st.rerun()
+                            
+                    with c_act2:
+                        if st.button(f"🗑️ Supprimer le N° {num_selectionne}", type="secondary", use_container_width=True):
+                            if supprimer_livre_specifique(nom_client_valide, numero_train, num_selectionne):
+                                st.success(f"✅ Livre N° {num_selectionne} supprimé.")
+                                if "livre_selectionne" in st.session_state and st.session_state.livre_selectionne == num_selectionne:
+                                    del st.session_state.livre_selectionne
+                                st.rerun()
+                else:
+                    st.info("💡 Cochez la case au début d'une ligne du tableau pour **Modifier** ou **Supprimer** un livre.")
+
+                st.write("---")
+                with st.expander("⚠️ Zone de danger — Supprimer tout le train"):
+                    st.warning(f"Cette action supprimera définitivement les **{len(df_train)} livres** et tous les titrages associés au train **{numero_train}**.")
+                    if st.button(f"🔥 Confirmer la suppression du Train {numero_train}", type="secondary", use_container_width=True):
+                        if supprimer_train_complet(nom_client_valide, numero_train):
+                            if "livre_selectionne" in st.session_state:
+                                del st.session_state.livre_selectionne
+                            st.success(f"Train {numero_train} supprimé intégralement.")
+                            st.rerun()
+            else: 
+                st.info("Aucun livre encore enregistré dans ce Train.")

@@ -347,6 +347,48 @@ def charger_couleurs_par_toile_supabase(type_toile):
         return ["Noir", "Rouge", "Bleu", "Vert", "Jaune", "Orange", "Violet", "Marron"]
 
 
+COLONNES_REFERENCE_POSSIBLES = ["reference"]
+
+
+def charger_references_toile_supabase(type_toile):
+    """Retourne la liste des références du type de toile : [{"reference", "couleur", "hex"}].
+    La référence (colonne détectée automatiquement dans referentiel_toiles) induit la couleur.
+    Si aucune colonne de référence n'existe, la couleur sert de référence."""
+    supabase = obtenir_client_supabase()
+    try:
+        data = (
+            supabase.table("referentiel_toiles")
+            .select("*")
+            .eq("type_toile", type_toile)
+            .order("reference")
+            .execute()
+            .data
+        )
+    except Exception:
+        data = []
+
+    refs = []
+    for row in data:
+        col_ref = next((c for c in COLONNES_REFERENCE_POSSIBLES if row.get(c) not in (None, "")), None)
+        couleur = row.get("couleur") or ""
+        hexa = None
+        for v in row.values():
+            if isinstance(v, str) and re.fullmatch(r"#?[0-9a-fA-F]{6}", v.strip()):
+                hexa = v.strip() if v.strip().startswith("#") else "#" + v.strip()
+                break
+        refs.append({
+            "reference": str(row[col_ref]).strip() if col_ref else couleur,
+            "couleur": couleur,
+            "hex": hexa,
+        })
+
+    if not refs:
+        refs = [{"reference": c, "couleur": c, "hex": None} for c in
+                ["Noir", "Rouge", "Bleu", "Vert", "Jaune", "Orange", "Violet", "Marron"]]
+    return sorted(refs, key=lambda r: (r["reference"].lower(), r["couleur"].lower()))
+
+
+
 def recuperer_specs_livre(client, train, num_livre):
     supabase = obtenir_client_supabase()
     num_livre_int = int(num_livre)
@@ -774,6 +816,7 @@ else:
     t3_haut_maquette = 225
     t3_larg_dos_utile = 30
     t3_couleur_nom = "Noir"
+    t3_hex_toile_ref = None
     t3_marquage_nom = "OR"
     t3_sens_titrage = "Classique"
     t3_police_style = "Simple"
@@ -853,10 +896,19 @@ else:
                 idx_t = types_toiles_dispos.index(init_type_toile) if init_type_toile in types_toiles_dispos else 0
                 t3_type_toile = st.selectbox("Type de toile", types_toiles_dispos, index=idx_t)
 
-            couleurs_toile_dispos = charger_couleurs_par_toile_supabase(t3_type_toile)
+            references_toile_dispos = charger_references_toile_supabase(t3_type_toile)
             with c_toi2:
-                idx_c = couleurs_toile_dispos.index(init_couleur_toile) if init_couleur_toile in couleurs_toile_dispos else 0
-                t3_couleur_nom = st.selectbox("Couleur de la toile", couleurs_toile_dispos, index=idx_c)
+                idx_r = next((i for i, r in enumerate(references_toile_dispos) if r["couleur"] == init_couleur_toile), 0)
+                ref_choisie = st.selectbox(
+                    "Référence de la toile",
+                    references_toile_dispos,
+                    index=idx_r,
+                    format_func=lambda r: r["reference"] if r["reference"] == r["couleur"] else f'{r["reference"]} — {r["couleur"]}',
+                    key=f"ref_toile_{t3_client}_{t3_train_sel}_{t3_livre_num}_{t3_type_toile}",
+                )
+                t3_couleur_nom = ref_choisie["couleur"]
+                t3_hex_toile_ref = ref_choisie["hex"]
+                st.caption(f"Couleur induite : **{t3_couleur_nom}**")
 
             with c_toi3:
                 idx_s = 1 if init_sens_titrage == "Long" else 0
@@ -1039,7 +1091,7 @@ else:
 
         with col_gabarit_visualisation:
             st.subheader("📐 Gabarit dynamique du dos à dorer")
-            hex_toile = resoudre_hex_toile(t3_couleur_nom, t3_type_toile)
+            hex_toile = t3_hex_toile_ref or resoudre_hex_toile(t3_couleur_nom, t3_type_toile)
             hex_marq = HEX_COULEURS_MARQUAGE.get(t3_marquage_nom, "#ffd700")
 
             img_gabarit = generer_image_gabarit(

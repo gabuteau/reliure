@@ -466,6 +466,81 @@ HEX_COULEURS_MARQUAGE = {
     "NOIR": "#000000", "AUTRE": "#c0c0c0"
 }
 
+import unicodedata
+
+
+def _normaliser_nom_couleur(nom):
+    t = unicodedata.normalize("NFD", str(nom or ""))
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    return re.sub(r"[^a-z0-9 ]+", " ", t.lower()).strip()
+
+
+# Nuances fréquentes (les plus spécifiques d'abord), cherchées dans le nom de la toile
+NUANCES_TOILE = [
+    ("bordeaux", "#5e0b15"), ("lie de vin", "#5e0b15"), ("grenat", "#6b0f1a"),
+    ("marine", "#0f2b5c"), ("nuit", "#0b1a3a"), ("ciel", "#6fa8dc"), ("turquoise", "#1b9aaa"),
+    ("anglais", "#1e4620"), ("kaki", "#6b6b3a"), ("sapin", "#1e4620"), ("emeraude", "#0b6b3a"),
+    ("olive", "#6b6b2a"), ("anis", "#8bc34a"),
+    ("chocolat", "#3e2723"), ("camel", "#a0733c"), ("tabac", "#6f4e37"), ("beige", "#d8c3a5"),
+    ("creme", "#f1e6c8"), ("ecru", "#efe4c8"), ("ivoire", "#f5efdc"), ("sable", "#d6bf94"),
+    ("gris", "#7a7a7a"), ("anthracite", "#333333"), ("argent", "#b0b0b0"),
+    ("rose", "#d98aa6"), ("fuchsia", "#b0235f"), ("prune", "#4a1f4a"), ("lilas", "#a58fc4"),
+    ("mauve", "#8a6fa8"), ("parme", "#b9a3d6"),
+    ("corail", "#e0624a"), ("saumon", "#e58f7a"), ("brique", "#8e3b2a"), ("terracotta", "#b5532f"),
+    ("moutarde", "#c79a1b"), ("citron", "#e6d630"), ("ocre", "#b8782a"),
+    ("blanc", "#f4f4f4"), ("noir", "#1a1a1a"), ("rouge", "#8b0000"), ("bleu", "#0f2b5c"),
+    ("vert", "#1e4620"), ("jaune", "#d4af37"), ("orange", "#d96b27"), ("violet", "#4a235a"),
+    ("marron", "#5c4033"), ("brun", "#5c4033"), ("or", "#c9a227"),
+]
+
+_CACHE_HEX_TOILE = {}
+
+
+def _hex_depuis_referentiel(nom_couleur, type_toile=None):
+    """Lit un code couleur hexadécimal éventuellement présent dans referentiel_toiles
+    (n'importe quelle colonne contenant une valeur du type #RRGGBB)."""
+    try:
+        supabase = obtenir_client_supabase()
+        req = supabase.table("referentiel_toiles").select("*").eq("couleur", nom_couleur)
+        if type_toile:
+            req = req.eq("type_toile", type_toile)
+        data = req.limit(1).execute().data
+        if data:
+            for valeur in data[0].values():
+                if isinstance(valeur, str) and re.fullmatch(r"#?[0-9a-fA-F]{6}", valeur.strip()):
+                    v = valeur.strip()
+                    return v if v.startswith("#") else "#" + v
+    except Exception:
+        pass
+    return None
+
+
+def resoudre_hex_toile(nom_couleur, type_toile=None):
+    """Retourne la couleur d'affichage d'une toile à partir de son nom exact du référentiel."""
+    cle = (str(nom_couleur), str(type_toile))
+    if cle in _CACHE_HEX_TOILE:
+        return _CACHE_HEX_TOILE[cle]
+
+    resultat = _hex_depuis_referentiel(nom_couleur, type_toile)
+    if not resultat:
+        norm = _normaliser_nom_couleur(nom_couleur)
+        for nom, hexa in HEX_COULEURS_TOILE.items():
+            if _normaliser_nom_couleur(nom) == norm:
+                resultat = hexa
+                break
+    if not resultat:
+        mots = norm.split()
+        for mot_cle, hexa in NUANCES_TOILE:
+            if mot_cle in norm if " " in mot_cle or len(mot_cle) > 3 else mot_cle in mots:
+                resultat = hexa
+                break
+    if not resultat:
+        resultat = "#808080"  # gris neutre : visible, et ne se confond plus avec le noir
+
+    _CACHE_HEX_TOILE[cle] = resultat
+    return resultat
+
+
 
 # ==============================================================================
 # 3. MOTEUR GRAPHIQUE (GABARIT DE VISUALISATION AVEC GESTION POLICES UTF-8)
@@ -602,7 +677,7 @@ def generer_image_gabarit(
             txt_p = decoder_texte_system3(str(row_p.get("Titre sur pièce", "")).strip())
 
             if pd.notna(pos_p_mm) and pd.notna(haut_p_mm):
-                bg_p_hex = HEX_COULEURS_TOILE.get(c_p_nom, "#8b0000")
+                bg_p_hex = resoudre_hex_toile(c_p_nom)
                 txt_p_hex = HEX_COULEURS_MARQUAGE.get(m_p_nom, "#ffd700")
                 h_p_px = haut_p_mm * px_par_mm
                 y_p_px = y_dos + h_dos_px - (pos_p_mm * px_par_mm) - h_p_px
@@ -964,7 +1039,7 @@ else:
 
         with col_gabarit_visualisation:
             st.subheader("📐 Gabarit dynamique du dos à dorer")
-            hex_toile = HEX_COULEURS_TOILE.get(t3_couleur_nom, "#1a1a1a")
+            hex_toile = resoudre_hex_toile(t3_couleur_nom, t3_type_toile)
             hex_marq = HEX_COULEURS_MARQUAGE.get(t3_marquage_nom, "#ffd700")
 
             img_gabarit = generer_image_gabarit(
